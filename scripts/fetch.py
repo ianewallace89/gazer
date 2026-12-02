@@ -169,18 +169,63 @@ from magazines import magazine_feeds
 for name, stories in magazine_feeds().items():
     sections[name]=mark_photos(stories)
 path=pathlib.Path("headlines.json")
+previous={}
 if path.exists():
     try:
-        previous=json.loads(path.read_text())
-        intl=json.loads(pathlib.Path("scripts/international-sources.json").read_text())
-        for row in intl:
-            if row[0] in previous.get("sections",{}): sections.setdefault(row[0],previous["sections"][row[0]])
-        for section,items in sections.items():
-            if not items: sections[section]=previous.get("sections",{}).get(section,[])
-    except Exception: pass
-if not any(sections.values()): raise SystemExit("No feeds available; keeping existing headlines")
+        previous=json.loads(path.read_text()).get("sections",{})
+    except (OSError, ValueError, AttributeError):
+        previous={}
+if not any(sections.values()) and not any(previous.values()):
+    raise SystemExit("No feeds available; keeping existing headlines")
+
+# Seven calendar editions in New York time. RSS feeds are snapshots, not archives.
+from email.utils import parsedate_to_datetime
+from zoneinfo import ZoneInfo
+EDITION_ZONE = ZoneInfo("America/New_York")
+
+def publication_stamp(article):
+    raw = article.get("date") or ""
+    try:
+        dt = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except (ValueError, TypeError, AttributeError):
+        try:
+            dt = parsedate_to_datetime(raw)
+        except (ValueError, TypeError, OverflowError):
+            return None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(EDITION_ZONE)
+
+def merge_editions(previous, incoming, now=None):
+    today = (now or datetime.datetime.now(EDITION_ZONE)).astimezone(EDITION_ZONE).date()
+    cutoff = today - datetime.timedelta(days=6)
+    result = {}
+    for name in dict.fromkeys([*incoming, *previous]):
+        merged = {}
+        for article in previous.get(name, []) + incoming.get(name, []):
+            url = article.get("url", "")
+            dt = publication_stamp(article)
+            if not url or dt is None or dt.date() < cutoff:
+                continue
+            # Match Rhodes's URL deduplication, retaining existing metadata
+            # when a later snapshot omits it.
+            key = url.split("?", 1)[0].split("#", 1)[0]
+            old = merged.get(key, {})
+            merged[key] = {**old, **{k: v for k, v in article.items() if v not in (None, "", [])}}
+        result[name] = sorted(merged.values(), key=publication_stamp, reverse=True)
+    return result
+
+# Preserve all previously published stories while their edition is in range.
+sections=merge_editions(previous, sections)
 path.write_text(json.dumps({"updated":datetime.datetime.now(datetime.timezone.utc).isoformat(),"sections":sections},ensure_ascii=False))
 
 # Refresh international sources during existing news publication.
 import runpy
 runpy.run_path("scripts/international.py", run_name="__main__")
+# Its selection limits govern newly offered stories, not the removal of stories
+# already shown to readers. Re-merge the previous archive after collection.
+edition=json.loads(path.read_text())
+edition["sections"]=merge_editions(sections,edition.get("sections",{}))
+path.write_text(json.dumps(edition,ensure_ascii=False))
