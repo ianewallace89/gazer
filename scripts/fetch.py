@@ -172,8 +172,15 @@ path=pathlib.Path("headlines.json")
 if path.exists():
     try:
         previous=json.loads(path.read_text())
+        intl=json.loads(pathlib.Path("scripts/international-sources.json").read_text())
+        for row in intl:
+            if row[0] in previous.get("sections",{}): sections.setdefault(row[0],previous["sections"][row[0]])
         for section,items in sections.items():
             if not items: sections[section]=previous.get("sections",{}).get(section,[])
     except Exception: pass
 if not any(sections.values()): raise SystemExit("No feeds available; keeping existing headlines")
 path.write_text(json.dumps({"updated":datetime.datetime.now(datetime.timezone.utc).isoformat(),"sections":sections},ensure_ascii=False))
+
+# Refresh international sources during existing news publication.
+import runpy
+runpy.run_path("scripts/international.py", run_name="__main__")
