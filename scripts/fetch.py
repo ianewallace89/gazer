@@ -217,6 +217,9 @@ def merge_editions(previous, incoming, now=None):
         result[name] = sorted(merged.values(), key=publication_stamp, reverse=True)
     return result
 
+from expanded_sources import expanded_feeds
+sections.update(expanded_feeds(previous))
+
 # Preserve all previously published stories while their edition is in range.
 sections=merge_editions(previous, sections)
 path.write_text(json.dumps({"updated":datetime.datetime.now(datetime.timezone.utc).isoformat(),"sections":sections},ensure_ascii=False))
